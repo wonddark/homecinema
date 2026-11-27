@@ -1,5 +1,6 @@
 package com.homecinema.android
 
+import com.homecinema.core.appContext
 import com.homecinema.core.appStorageDir
 import com.homecinema.core.downloader.createDownloaderEngine
 import com.homecinema.core.platformDownloadDir
@@ -9,8 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 /**
- * The process-wide [AppGraph]. Whichever of [DownloadService] or [MainActivity] asks first creates it,
- * so the activity never races the service's onCreate; [DownloadService.onDestroy] releases it.
+ * The process-wide [AppGraph], created on first use (by [MainActivity]) and kept for the process lifetime.
+ * It is not tied to [DownloadService], which comes and goes with active downloads; on creation it starts
+ * watching the queue so the service runs whenever there is work.
  */
 object AppGraphHolder {
     private var graph: AppGraph? = null
@@ -22,11 +24,8 @@ object AppGraphHolder {
             storageDir = appStorageDir(),
             downloadDir = platformDownloadDir(),
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-        ).also { graph = it }
-
-    @Synchronized
-    fun release() {
-        graph?.close()
-        graph = null
-    }
+        ).also {
+            graph = it
+            DownloadService.startWhenActive(appContext, it.scope)
+        }
 }

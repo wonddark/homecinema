@@ -72,6 +72,7 @@ dependencies {
     implementation(compose.material3)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.core.ktx)
     implementation(libs.youtubedl.android)
     implementation(libs.youtubedl.android.ffmpeg)
 }
