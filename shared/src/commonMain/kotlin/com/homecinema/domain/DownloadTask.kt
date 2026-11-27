@@ -17,4 +17,6 @@ data class DownloadTask(
     val sizeBytes: Long? = null,
     val addedAt: Long = 0L,
     val failure: FailureReason? = null,
+    /** PAUSED by the queue because the network dropped (not by the user); resumes when it is back. */
+    val waitingForNetwork: Boolean = false,
 )

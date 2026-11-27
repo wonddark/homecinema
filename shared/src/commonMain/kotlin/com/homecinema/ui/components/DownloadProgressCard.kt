@@ -188,7 +188,7 @@ internal fun removeAllowed(state: DownloadState, sinceStateChange: Duration): Bo
 /**
  * Meta line under the title. Segments whose value is null or blank are dropped:
  * Downloading `"<extractor> · <quality> · <size>"` (`Starting…` at 0%), Queued `"… · Queued"`,
- * Paused `"Paused · <quality> · <size>"`, Failed `"Failed · <reason>"`.
+ * Paused `"Paused · <quality> · <size>"` (`Waiting for network` when the queue paused it), Failed `"Failed · <reason>"`.
  */
 fun progressMeta(task: DownloadTask, labels: ProgressLabels): String {
     val extractor = task.videoInfo?.extractor
@@ -196,7 +196,10 @@ fun progressMeta(task: DownloadTask, labels: ProgressLabels): String {
     val size = task.sizeBytes?.let(::formatSize)
     val segments = when (task.state) {
         DownloadState.QUEUED -> listOf(extractor, quality, labels.queued)
-        DownloadState.PAUSED -> listOf(labels.paused, quality, size)
+        DownloadState.PAUSED -> {
+            val status = if (task.waitingForNetwork) labels.waitingForNetwork else labels.paused
+            listOf(status, quality, size)
+        }
         DownloadState.FAILED -> listOf(labels.failed, labels.failure)
         DownloadState.DOWNLOADING, DownloadState.COMPLETED -> {
             val tail = if (task.progress == 0f) labels.starting else size

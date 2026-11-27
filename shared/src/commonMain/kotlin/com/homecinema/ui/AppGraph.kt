@@ -15,6 +15,9 @@ import com.homecinema.ui.home.HomeViewModel
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 import kotlinx.serialization.builtins.ListSerializer
 import kotlin.uuid.ExperimentalUuidApi
@@ -23,13 +26,15 @@ import kotlin.uuid.Uuid
 /**
  * The app's object graph: storage, repositories, the download queue and the long-lived [HomeViewModel].
  * Build it once per process; it restores the persisted queue on creation. [close] releases the HTTP client
- * and cancels [scope], stopping every download and view-model coroutine.
+ * and cancels [scope], stopping every download and view-model coroutine. [networkAvailable] drives the queue's
+ * network pause/resume; platforms without a monitor keep the default (always online).
  */
 class AppGraph(
     val engine: DownloaderEngine,
     storageDir: String,
     val downloadDir: String,
     val scope: CoroutineScope,
+    networkAvailable: Flow<Boolean> = flowOf(true),
 ) {
     private val io: FileIO = platformFileIO()
     private val httpClient = HttpClient()
@@ -60,6 +65,8 @@ class AppGraph(
 
     init {
         queue.restore()
+        // Downloads pause while offline and resume when the network is back.
+        scope.launch { networkAvailable.collect(queue::setNetworkAvailable) }
     }
 
     /**

@@ -48,6 +48,9 @@ class DownloadQueueManager(
 
     @Volatile
     private var closed = false
+
+    /** Only touched under [mutex]. While false nothing starts, and failures count as network pauses. */
+    private var networkAvailable = true
     private val _tasks = MutableStateFlow<List<DownloadTask>>(emptyList())
 
     /** Non-completed tasks in insertion order. */
@@ -60,7 +63,13 @@ class DownloadQueueManager(
                 store
                     .load()
                     .filter { it.state != DownloadState.COMPLETED }
-                    .map { if (it.state == DownloadState.DOWNLOADING) it.copy(state = DownloadState.PAUSED) else it }
+                    .map {
+                        when {
+                            it.state == DownloadState.DOWNLOADING -> it.copy(state = DownloadState.PAUSED)
+                            it.waitingForNetwork -> it.copy(state = DownloadState.QUEUED, waitingForNetwork = false)
+                            else -> it
+                        }
+                    }
             persist()
             sweepOrphanPartials()
             pump()
@@ -86,14 +95,46 @@ class DownloadQueueManager(
     override fun pause(id: String) =
         locked {
             val task = find(id) ?: return@locked
-            if (task.state != DownloadState.DOWNLOADING && task.state != DownloadState.QUEUED) return@locked
+            val pausable = task.state == DownloadState.DOWNLOADING || task.state == DownloadState.QUEUED
+            // Pausing a network-paused task turns it into a user pause, so it no longer resumes on its own.
+            if (!pausable && !task.waitingForNetwork) return@locked
             val wasRunning = activeRuns.remove(id) != null
-            transition(id) { it.copy(state = DownloadState.PAUSED) }
+            transition(id) { it.copy(state = DownloadState.PAUSED, waitingForNetwork = false) }
             if (wasRunning) scope.launch { engine.pause(id) }
             pump()
         }
 
     override fun resume(id: String) = requeue(id, DownloadState.PAUSED)
+
+    /**
+     * Network went away: running downloads are killed and marked PAUSED + [DownloadTask.waitingForNetwork],
+     * queued ones simply wait. Network back: those network-paused tasks are requeued. User pauses are untouched.
+     */
+    fun setNetworkAvailable(available: Boolean) =
+        locked {
+            if (networkAvailable == available) return@locked
+            networkAvailable = available
+            if (available) {
+                _tasks.value.filter { it.waitingForNetwork }.forEach { task ->
+                    transition(task.id) { it.copy(state = DownloadState.QUEUED, waitingForNetwork = false) }
+                }
+                pump()
+            } else {
+                _tasks.value.filter { it.state == DownloadState.DOWNLOADING }.forEach { task ->
+                    activeRuns.remove(task.id)
+                    transition(task.id) { it.copy(state = DownloadState.PAUSED, waitingForNetwork = true) }
+                    scope.launch { engine.pause(task.id) }
+                }
+                // A connection failure that beat the offline callback is a network pause too.
+                _tasks.value
+                    .filter { it.state == DownloadState.FAILED && it.failure == FailureReason.CONNECTION_LOST }
+                    .forEach { task ->
+                        transition(task.id) {
+                            it.copy(state = DownloadState.PAUSED, failure = null, waitingForNetwork = true)
+                        }
+                    }
+            }
+        }
 
     override fun retry(id: String) = requeue(id, DownloadState.FAILED)
 
@@ -112,14 +153,14 @@ class DownloadQueueManager(
         from: DownloadState,
     ) = locked {
         if (find(id)?.state != from) return@locked
-        transition(id) { it.copy(state = DownloadState.QUEUED, failure = null) }
+        transition(id) { it.copy(state = DownloadState.QUEUED, failure = null, waitingForNetwork = false) }
         pump()
     }
 
     // --- Everything below runs under [mutex]. ---
 
     private fun pump() {
-        if (closed) return
+        if (closed || !networkAvailable) return
         var running = _tasks.value.count { it.state == DownloadState.DOWNLOADING }
         while (running < maxConcurrent) {
             val next = _tasks.value.firstOrNull { it.state == DownloadState.QUEUED } ?: return
@@ -173,6 +214,11 @@ class DownloadQueueManager(
         // Paused, removed or shutting down: the kill is not a failure.
         if (closed || activeRuns[id] !== token) return@withLock
         activeRuns.remove(id)
+        if (!networkAvailable) {
+            // The process died because the network went away (reported before the offline callback): not a failure.
+            transition(id) { it.copy(state = DownloadState.PAUSED, waitingForNetwork = true) }
+            return@withLock
+        }
         transition(id) { it.copy(state = DownloadState.FAILED, failure = reason) }
         pump()
     }

@@ -127,6 +127,113 @@ class DownloadQueueManagerTest {
         }
 
     @Test
+    fun `network loss pauses running downloads and holds queued ones`() =
+        runTest {
+            val m = manager()
+            (1..5).forEach { m.enqueue(task("t$it")) }
+            runCurrent()
+            m.setNetworkAvailable(false)
+            runCurrent()
+            (1..4).forEach {
+                assertEquals(DownloadState.PAUSED, m.stateOf("t$it"))
+                assertTrue(m.tasks.value.first { t -> t.id == "t$it" }.waitingForNetwork)
+            }
+            assertEquals(DownloadState.QUEUED, m.stateOf("t5"))
+            assertEquals(listOf("t1", "t2", "t3", "t4"), engine.pausedIds)
+            assertEquals(4, engine.downloadCalls.size)
+            assertTrue(m.tasks.value.none { it.state == DownloadState.FAILED })
+        }
+
+    @Test
+    fun `network back resumes network-paused tasks but not user-paused ones`() =
+        runTest {
+            val m = manager()
+            m.enqueue(task("user"))
+            m.enqueue(task("net"))
+            runCurrent()
+            m.pause("user")
+            runCurrent()
+            m.setNetworkAvailable(false)
+            runCurrent()
+            m.setNetworkAvailable(true)
+            runCurrent()
+            assertEquals(DownloadState.PAUSED, m.stateOf("user"))
+            assertEquals(DownloadState.DOWNLOADING, m.stateOf("net"))
+            assertFalse(m.tasks.value.first { it.id == "net" }.waitingForNetwork)
+        }
+
+    @Test
+    fun `pausing a network-paused task keeps it paused when network returns`() =
+        runTest {
+            val m = manager()
+            m.enqueue(task("t1"))
+            runCurrent()
+            m.setNetworkAvailable(false)
+            runCurrent()
+            m.pause("t1")
+            runCurrent()
+            assertFalse(m.tasks.value.single().waitingForNetwork)
+            m.setNetworkAvailable(true)
+            runCurrent()
+            assertEquals(DownloadState.PAUSED, m.stateOf("t1"))
+        }
+
+    @Test
+    fun `nothing starts while offline`() =
+        runTest {
+            val m = manager()
+            m.setNetworkAvailable(false)
+            m.enqueue(task("t1"))
+            runCurrent()
+            assertEquals(DownloadState.QUEUED, m.stateOf("t1"))
+            assertTrue(engine.downloadCalls.isEmpty())
+            m.setNetworkAvailable(true)
+            runCurrent()
+            assertEquals(DownloadState.DOWNLOADING, m.stateOf("t1"))
+        }
+
+    @Test
+    fun `failure while offline is a network pause not a failure`() =
+        runTest {
+            val m = manager()
+            m.enqueue(task("t1"))
+            runCurrent()
+            m.setNetworkAvailable(false)
+            engine.fail("t1", "Connection reset")
+            runCurrent()
+            assertEquals(DownloadState.PAUSED, m.stateOf("t1"))
+            assertNull(m.tasks.value.single().failure)
+        }
+
+    @Test
+    fun `connection failure just before going offline becomes a network pause`() =
+        runTest {
+            val m = manager()
+            m.enqueue(task("t1"))
+            runCurrent()
+            engine.fail("t1", "Unable to download webpage: Connection reset")
+            runCurrent()
+            assertEquals(DownloadState.FAILED, m.stateOf("t1"))
+            m.setNetworkAvailable(false)
+            runCurrent()
+            assertEquals(DownloadState.PAUSED, m.stateOf("t1"))
+            assertTrue(m.tasks.value.single().waitingForNetwork)
+            m.setNetworkAvailable(true)
+            runCurrent()
+            assertEquals(DownloadState.DOWNLOADING, m.stateOf("t1"))
+        }
+
+    @Test
+    fun `restore requeues network-paused tasks`() =
+        runTest {
+            queueStore.save(listOf(task("t1", DownloadState.PAUSED).copy(waitingForNetwork = true)))
+            val m = manager()
+            m.restore()
+            runCurrent()
+            assertEquals(DownloadState.DOWNLOADING, m.stateOf("t1"))
+        }
+
+    @Test
     fun `resume requeues and passes task again`() =
         runTest {
             val m = manager()

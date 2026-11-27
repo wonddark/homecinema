@@ -2,6 +2,7 @@ package com.homecinema.android
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -11,17 +12,18 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.homecinema.core.notification.DownloadNotificationContent
+import com.homecinema.core.notification.downloadNotificationContent
 import com.homecinema.core.notification.downloadsChannelName
-import com.homecinema.core.notification.notificationCounts
-import com.homecinema.core.notification.notificationText
 import com.homecinema.domain.DownloadState
 import com.homecinema.domain.DownloadTask
-import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -44,14 +46,22 @@ class DownloadService : Service() {
     private var lastStartId = 0
     private var idleWatcher: Job? = null
 
+    /** False once stopping, so a late progress update cannot re-post the removed notification. */
+    private var foreground = false
+
     override fun onCreate() {
         super.onCreate()
         val graph = AppGraphHolder.getOrCreate()
         createNotificationChannel(runBlocking { downloadsChannelName() })
         graph.queue.tasks
-            .map { notificationText(notificationCounts(it)) }
+            .map { downloadNotificationContent(it, APP_NAME) }
             .distinctUntilChanged()
-            .onEach(::updateNotification)
+            .onEach {
+                updateNotification(it)
+                // Progress ticks many times a second; the StateFlow conflates them while this waits, and Android
+                // drops notification updates posted faster than this anyway.
+                delay(UPDATE_INTERVAL_MS)
+            }
             .launchIn(serviceScope)
     }
 
@@ -59,13 +69,13 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         val tasks = AppGraphHolder.getOrCreate().queue.tasks
-        // startForeground must run synchronously, so resolve the (small, bundled) string blocking.
-        val text = runBlocking { notificationText(notificationCounts(tasks.value)) }
+        // startForeground must run synchronously, so resolve the (small, bundled) strings blocking.
+        val content = runBlocking { downloadNotificationContent(tasks.value, APP_NAME) }
         try {
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
-                buildNotification(text),
+                buildNotification(content),
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
             )
         } catch (e: IllegalStateException) {
@@ -74,6 +84,7 @@ class DownloadService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        foreground = true
         if (idleWatcher?.isActive != true) {
             idleWatcher = serviceScope.launch {
                 // Re-check after waking: work may have been re-added before this ran.
@@ -91,6 +102,7 @@ class DownloadService : Service() {
         Log.w(TAG, "dataSync foreground time limit reached; pausing downloads")
         val queue = AppGraphHolder.getOrCreate().queue
         queue.tasks.value.filter { it.isActive() }.forEach { queue.pause(it.id) }
+        foreground = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -102,6 +114,7 @@ class DownloadService : Service() {
 
     /** Stops unless a newer start arrived meanwhile (then that start re-arms the watcher). */
     private fun stopWhenIdle() {
+        foreground = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelfResult(lastStartId)
     }
@@ -113,26 +126,49 @@ class DownloadService : Service() {
         }
     }
 
-    private fun buildNotification(text: String) =
+    private fun buildNotification(content: DownloadNotificationContent) =
         NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("GrabThatVideo")
-            .setContentText(text)
+            .setContentTitle(content.title)
+            .setContentText(content.text)
             .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentIntent(openAppIntent())
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .apply {
+                content.progressPercent?.let { setProgress(100, it, content.indeterminate) }
+                if (content.lines.isNotEmpty()) {
+                    val style = NotificationCompat.InboxStyle().setBigContentTitle(content.title)
+                    content.lines.forEach(style::addLine)
+                    if (content.text.isNotEmpty()) style.setSummaryText(content.text)
+                    setStyle(style)
+                }
+            }
             .build()
 
-    private fun updateNotification(text: String) {
+    private fun openAppIntent(): PendingIntent =
+        PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+    private fun updateNotification(content: DownloadNotificationContent) {
+        if (!foreground) return
         val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIFICATION_ID, buildNotification(text))
+        nm.notify(NOTIFICATION_ID, buildNotification(content))
     }
 
     companion object {
         private const val TAG = "DownloadService"
         private const val CHANNEL_ID = "homecinema_downloads"
         private const val NOTIFICATION_ID = 1
+        private const val APP_NAME = "GrabThatVideo"
+        private const val UPDATE_INTERVAL_MS = 1_000L
 
+        /** Running, queued, or waiting for the network to come back (the service must outlive the outage). */
         private fun DownloadTask.isActive() =
-            state == DownloadState.DOWNLOADING || state == DownloadState.QUEUED
+            state == DownloadState.DOWNLOADING || state == DownloadState.QUEUED || waitingForNetwork
 
         private fun hasActiveWork(tasks: List<DownloadTask>) = tasks.any { it.isActive() }
 

@@ -69,6 +69,7 @@
     <string name="card_remove">Remove</string>
     <string name="meta_queued">Queued</string>
     <string name="meta_paused">Paused</string>
+    <string name="meta_waiting_network">Waiting for network</string>
     <string name="meta_failed">Failed</string>
     <string name="meta_starting">Starting…</string>
     <string name="failure_blocked">Blocked by site</string>
@@ -81,6 +82,8 @@
     <string name="notif_queued">%1$d queued</string>
     <string name="notif_paused">%1$d paused</string>
     <string name="notif_idle">No active downloads</string>
+    <string name="notif_waiting_network">Waiting for network</string>
+    <string name="notif_waiting_count">%1$d waiting for network</string>
     <plurals name="files_count">
         <item quantity="one">%1$d file</item>
         <item quantity="other">%1$d files</item>

@@ -69,6 +69,7 @@
     <string name="card_remove">Quitar</string>
     <string name="meta_queued">En cola</string>
     <string name="meta_paused">En pausa</string>
+    <string name="meta_waiting_network">Esperando conexión</string>
     <string name="meta_failed">Error</string>
     <string name="meta_starting">Iniciando…</string>
     <string name="failure_blocked">Bloqueado por el sitio</string>
@@ -81,6 +82,8 @@
     <string name="notif_queued">%1$d en cola</string>
     <string name="notif_paused">%1$d en pausa</string>
     <string name="notif_idle">No hay descargas activas</string>
+    <string name="notif_waiting_network">Esperando conexión</string>
+    <string name="notif_waiting_count">%1$d esperando conexión</string>
     <plurals name="files_count">
         <item quantity="one">%1$d archivo</item>
         <item quantity="many">%1$d archivos</item>

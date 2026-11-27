@@ -13,6 +13,7 @@ import homecinema.shared.generated.resources.failure_unavailable
 import homecinema.shared.generated.resources.failure_unsupported
 import homecinema.shared.generated.resources.meta_failed
 import homecinema.shared.generated.resources.meta_paused
+import homecinema.shared.generated.resources.meta_waiting_network
 import homecinema.shared.generated.resources.meta_queued
 import homecinema.shared.generated.resources.meta_starting
 import com.homecinema.core.history.HistoryGroup
@@ -50,6 +51,7 @@ import org.jetbrains.compose.resources.stringResource
 data class ProgressLabels(
     val queued: String,
     val paused: String,
+    val waitingForNetwork: String,
     val failed: String,
     val starting: String,
     val failure: String,
@@ -72,6 +74,7 @@ fun failureLabel(reason: FailureReason?): String = stringResource(
 fun progressLabels(task: DownloadTask): ProgressLabels = ProgressLabels(
     queued = stringResource(Res.string.meta_queued),
     paused = stringResource(Res.string.meta_paused),
+    waitingForNetwork = stringResource(Res.string.meta_waiting_network),
     failed = stringResource(Res.string.meta_failed),
     starting = stringResource(Res.string.meta_starting),
     failure = failureLabel(task.failure),

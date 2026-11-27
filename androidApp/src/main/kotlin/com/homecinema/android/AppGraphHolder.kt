@@ -24,6 +24,7 @@ object AppGraphHolder {
             storageDir = appStorageDir(),
             downloadDir = platformDownloadDir(),
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            networkAvailable = networkAvailability(appContext),
         ).also {
             graph = it
             DownloadService.startWhenActive(appContext, it.scope)

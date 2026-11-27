@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
 
 class ProgressMetaTest {
 
-    private val en = ProgressLabels("Queued", "Paused", "Failed", "Starting…", "Connection lost", "")
+    private val en = ProgressLabels("Queued", "Paused", "Waiting for network", "Failed", "Starting…", "Connection lost", "")
 
     /** Mirrors progressLabels(): quality text comes from the labels, defaulting to the stored label. */
     private fun meta(task: DownloadTask, labels: ProgressLabels = en) =
@@ -54,6 +54,12 @@ class ProgressMetaTest {
     @Test
     fun `paused starts with paused`() {
         assertEquals("Paused · 4K · 1.1 GB", meta(task(DownloadState.PAUSED, quality = "4K", size = 1126 * mb), en))
+    }
+
+    @Test
+    fun `network-paused shows waiting for network`() {
+        val waiting = task(DownloadState.PAUSED, quality = "4K", size = 1126 * mb).copy(waitingForNetwork = true)
+        assertEquals("Waiting for network · 4K · 1.1 GB", meta(waiting, en))
     }
 
     @Test
