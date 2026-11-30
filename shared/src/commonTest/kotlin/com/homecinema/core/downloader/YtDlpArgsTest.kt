@@ -92,6 +92,15 @@ class YtDlpArgsTest {
     }
 
     @Test
+    fun `lastErrorLine keeps text after a carriage return in the same line`() {
+        val output = "ERROR: \r[download] Got error: [Errno 7] No address associated with hostname. Giving up after 10 retries\n"
+        assertEquals(
+            "ERROR: [download] Got error: [Errno 7] No address associated with hostname. Giving up after 10 retries",
+            lastErrorLine(output),
+        )
+    }
+
+    @Test
     fun `lastErrorLine falls back to the last non-blank line`() {
         assertEquals("[download] stopped", lastErrorLine("[info] a\n  [download] stopped  \n\n"))
         assertEquals("", lastErrorLine("  \n"))

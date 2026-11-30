@@ -70,8 +70,11 @@ fun parseFinalPath(outputLines: Sequence<String>): String {
     return path
 }
 
-/** The last yt-dlp "ERROR:" line, else the last non-blank line. */
+/**
+ * The last yt-dlp "ERROR:" line, else the last non-blank line. Lines are split on '\n' only: yt-dlp writes
+ * carriage returns inside a line (e.g. "ERROR: \r[download] Got error: ..."), which are dropped, not split on.
+ */
 fun lastErrorLine(output: String): String {
-    val lines = output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+    val lines = output.split('\n').map { it.replace("\r", "").trim() }.filter { it.isNotEmpty() }
     return lines.lastOrNull { it.startsWith("ERROR") } ?: lines.lastOrNull().orEmpty()
 }
