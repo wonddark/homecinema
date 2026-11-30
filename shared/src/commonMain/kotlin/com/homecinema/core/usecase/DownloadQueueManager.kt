@@ -15,6 +15,7 @@ import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +43,7 @@ class DownloadQueueManager(
     private val scope: CoroutineScope,
     private val clock: () -> Long,
     private val maxConcurrent: Int = 4,
+    private val connectionLossGraceMs: Long = 5_000,
 ) : DownloadQueue {
     private val mutex = Mutex()
     private val activeRuns = mutableMapOf<String, Any>()
@@ -215,12 +217,32 @@ class DownloadQueueManager(
         if (closed || activeRuns[id] !== token) return@withLock
         activeRuns.remove(id)
         if (!networkAvailable) {
-            // The process died because the network went away (reported before the offline callback): not a failure.
+            // The process died because the network went away: not a failure.
             transition(id) { it.copy(state = DownloadState.PAUSED, waitingForNetwork = true) }
+            return@withLock
+        }
+        if (reason == FailureReason.CONNECTION_LOST) {
+            // yt-dlp usually gives up before the platform reports the outage. Wait for it instead of flashing
+            // FAILED; if the network never goes away, it was a real connection failure after all.
+            transition(id) { it.copy(state = DownloadState.PAUSED, waitingForNetwork = true) }
+            scope.launch { confirmConnectionLoss(id) }
+            pump()
             return@withLock
         }
         transition(id) { it.copy(state = DownloadState.FAILED, failure = reason) }
         pump()
+    }
+
+    /** Still waiting with the network up after the grace period: the connection failure was real. */
+    private suspend fun confirmConnectionLoss(id: String) {
+        delay(connectionLossGraceMs)
+        mutex.withLock {
+            val task = find(id) ?: return@withLock
+            if (!networkAvailable || !task.waitingForNetwork) return@withLock
+            transition(id) {
+                it.copy(state = DownloadState.FAILED, failure = FailureReason.CONNECTION_LOST, waitingForNetwork = false)
+            }
+        }
     }
 
     /** Progress only updates memory; queue.json is written on state transitions. */

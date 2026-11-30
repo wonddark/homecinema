@@ -14,6 +14,7 @@ import com.homecinema.domain.VideoInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
@@ -206,21 +207,51 @@ class DownloadQueueManagerTest {
         }
 
     @Test
-    fun `connection failure just before going offline becomes a network pause`() =
+    fun `connection failure just before going offline waits instead of failing`() =
         runTest {
             val m = manager()
             m.enqueue(task("t1"))
             runCurrent()
             engine.fail("t1", "Unable to download webpage: Connection reset")
             runCurrent()
+            assertEquals(DownloadState.PAUSED, m.stateOf("t1"))
+            assertTrue(m.tasks.value.single().waitingForNetwork)
+            m.setNetworkAvailable(false)
+            runCurrent()
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(DownloadState.PAUSED, m.stateOf("t1"))
+            m.setNetworkAvailable(true)
+            runCurrent()
+            assertEquals(DownloadState.DOWNLOADING, m.stateOf("t1"))
+        }
+
+    @Test
+    fun `connection failure with the network still up fails after the grace period`() =
+        runTest {
+            val m = manager()
+            m.enqueue(task("t1"))
+            runCurrent()
+            engine.fail("t1", "Unable to download webpage: Connection reset")
+            runCurrent()
+            assertEquals(DownloadState.PAUSED, m.stateOf("t1"))
+            advanceTimeBy(5_001)
+            runCurrent()
             assertEquals(DownloadState.FAILED, m.stateOf("t1"))
+            assertEquals(FailureReason.CONNECTION_LOST, m.tasks.value.single().failure)
+            assertFalse(m.tasks.value.single().waitingForNetwork)
+        }
+
+    @Test
+    fun `old connection failures become network pauses when going offline`() =
+        runTest {
+            queueStore.save(listOf(task("t1", DownloadState.FAILED).copy(failure = FailureReason.CONNECTION_LOST)))
+            val m = manager()
+            m.restore()
             m.setNetworkAvailable(false)
             runCurrent()
             assertEquals(DownloadState.PAUSED, m.stateOf("t1"))
             assertTrue(m.tasks.value.single().waitingForNetwork)
-            m.setNetworkAvailable(true)
-            runCurrent()
-            assertEquals(DownloadState.DOWNLOADING, m.stateOf("t1"))
         }
 
     @Test
@@ -269,6 +300,8 @@ class DownloadQueueManagerTest {
             m.enqueue(task("t1"))
             runCurrent()
             engine.fail("t1", "ERROR: Unable to download webpage")
+            runCurrent()
+            advanceTimeBy(5_001) // connection failures wait out the grace period first
             runCurrent()
             val t = m.tasks.value.single()
             assertEquals(DownloadState.FAILED, t.state)

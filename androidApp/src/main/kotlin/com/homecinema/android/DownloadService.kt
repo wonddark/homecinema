@@ -134,6 +134,8 @@ class DownloadService : Service() {
             .setContentIntent(openAppIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            // Android 12+ otherwise may hold a new foreground-service notification back for up to 10 s.
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .apply {
                 content.progressPercent?.let { setProgress(100, it, content.indeterminate) }
                 if (content.lines.isNotEmpty()) {
