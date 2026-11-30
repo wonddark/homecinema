@@ -21,6 +21,19 @@ class FailureReasonTest {
         assertEquals(FailureReason.CONNECTION_LOST, mapFailureReason("Network is unreachable"))
 
     @Test
+    fun `dns failure maps to connection lost`() =
+        assertEquals(
+            FailureReason.CONNECTION_LOST,
+            mapFailureReason(
+                "ERROR: [download] Got error: [Errno 7] No address associated with hostname. Giving up after 10 retries",
+            ),
+        )
+
+    @Test
+    fun `name resolution failure maps to connection lost`() =
+        assertEquals(FailureReason.CONNECTION_LOST, mapFailureReason("[Errno -3] Temporary failure in name resolution"))
+
+    @Test
     fun `private video maps to unavailable`() =
         assertEquals(FailureReason.UNAVAILABLE, mapFailureReason("ERROR: Private video"))
 

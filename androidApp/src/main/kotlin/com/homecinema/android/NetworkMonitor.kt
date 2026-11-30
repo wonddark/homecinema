@@ -4,12 +4,14 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.util.Log
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.transformLatest
 
 /** Grace period before reporting offline, so a Wi-Fi to mobile handover does not pause downloads. */
@@ -42,4 +44,5 @@ fun networkAvailability(context: Context): Flow<Boolean> {
             emit(available)
         }
         .distinctUntilChanged()
+        .onEach { Log.i("NetworkMonitor", "network available=$it") }
 }
