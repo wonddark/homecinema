@@ -37,6 +37,18 @@ private fun requireNotOption(url: String) {
     require(!url.trimStart().startsWith("-")) { "ERROR: not a URL" }
 }
 
+/**
+ * YouTube's default clients make yt-dlp download the TV player and solve its JS challenges in QuickJS, which
+ * takes ~25 s on a phone. The visionOS client needs no JS challenge and still lists every format (up to 4K).
+ */
+private const val FAST_YOUTUBE_ARGS = "youtube:player_client=visionos"
+
+private fun isYouTube(url: String): Boolean {
+    val host = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://([^/?#:]+)").find(url.trim())?.groupValues?.get(1)?.lowercase()
+        ?: return false
+    return host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
+}
+
 private fun isDebuggable(): Boolean = appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
 /** Logcat truncates an entry at about 4 KB; log long yt-dlp output in pieces so nothing is lost. */
@@ -56,40 +68,56 @@ class DownloaderEngineAndroid : DownloaderEngine {
     override suspend fun extractInfo(url: String): VideoInfo =
         withContext(Dispatchers.IO) {
             requireNotOption(url)
-            val request =
-                YoutubeDLRequest(url).withCache().apply {
-                    addOption("--dump-json")
-                    addOption("--no-playlist")
-                    // Verbose diagnostics go to stderr, which is logged only on failure; stdout stays pure JSON.
-                    if (isDebuggable()) addOption("--verbose")
-                }
-            val response =
-                try {
-                    YoutubeDL.getInstance().execute(request)
-                } catch (e: YoutubeDLException) {
-                    val stderr = e.message.orEmpty()
-                    Log.w(TAG, "extractInfo failed for $url: ${lastErrorLine(stderr)}")
-                    logLong(stderr)
-                    throw ytDlpFailure(stderr).apply { initCause(e) }
-                }
-            Log.i(TAG, "extractInfo took ${response.elapsedTime} ms for $url")
-            val info =
-                try {
-                    parseVideoInfo(response.out, url.hashCode().toString())
-                } catch (e: Exception) {
-                    Log.w(TAG, "extractInfo could not parse output for $url: ${response.out.take(500)}", e)
-                    throw e
-                }
-            synchronized(infoJsons) { infoJsons.put(url, response.out, System.currentTimeMillis()) }
-            info
+            if (!isYouTube(url)) return@withContext extract(url, fastYouTube = false)
+            try {
+                extract(url, fastYouTube = true)
+            } catch (e: Exception) {
+                // The fast client can be changed or blocked by YouTube at any time: fall back to yt-dlp's defaults.
+                Log.w(TAG, "fast YouTube extraction failed, retrying with default clients: ${e.message}")
+                extract(url, fastYouTube = false)
+            }
         }
+
+    private fun extract(url: String, fastYouTube: Boolean): VideoInfo {
+        val request =
+            YoutubeDLRequest(url).withCache().apply {
+                addOption("--dump-json")
+                addOption("--no-playlist")
+                if (fastYouTube) addOption("--extractor-args", FAST_YOUTUBE_ARGS)
+                // Verbose diagnostics go to stderr, which is logged only on failure; stdout stays pure JSON.
+                if (isDebuggable()) addOption("--verbose")
+            }
+        val response =
+            try {
+                YoutubeDL.getInstance().execute(request)
+            } catch (e: YoutubeDLException) {
+                val stderr = e.message.orEmpty()
+                Log.w(TAG, "extractInfo failed for $url: ${lastErrorLine(stderr)}")
+                logLong(stderr)
+                throw ytDlpFailure(stderr).apply { initCause(e) }
+            }
+        Log.i(TAG, "extractInfo took ${response.elapsedTime} ms for $url (fast=$fastYouTube)")
+        val info =
+            try {
+                parseVideoInfo(response.out, url.hashCode().toString())
+            } catch (e: Exception) {
+                Log.w(TAG, "extractInfo could not parse output for $url: ${response.out.take(500)}", e)
+                throw e
+            }
+        if (fastYouTube && info.formats.isEmpty()) error("fast YouTube extraction returned no formats")
+        synchronized(infoJsons) { infoJsons.put(url, response.out, System.currentTimeMillis()) }
+        return info
+    }
 
     private fun infoJsonFile(taskId: String) = File(appContext.cacheDir, "info-json/$taskId.json")
 
     /** The request for [task]: the fetched info JSON when still fresh (no second extraction), else the URL. */
     private fun downloadRequest(task: DownloadTask): YoutubeDLRequest {
         val json = synchronized(infoJsons) { infoJsons.get(task.url, System.currentTimeMillis()) }
-            ?: return YoutubeDLRequest(task.url)
+            ?: return YoutubeDLRequest(task.url).apply {
+                // Same client as the fetch, so the chosen format ids still exist.
+                if (isYouTube(task.url)) addOption("--extractor-args", FAST_YOUTUBE_ARGS)
+            }
         val file = infoJsonFile(task.id)
         file.parentFile?.mkdirs()
         file.writeText(json)
