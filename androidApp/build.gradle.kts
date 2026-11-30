@@ -22,8 +22,8 @@ android {
         applicationId = "com.homecinema.android"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     signingConfigs {
@@ -42,9 +42,18 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // ARMv8 (64-bit) phones only: drops the armv7/x86/x86_64 copies of Python and ffmpeg.
-            ndk { abiFilters += "arm64-v8a" }
             signingConfig = signingConfigs.findByName("release")
+        }
+    }
+
+    // One APK per ARM ABI instead of a 100 MB universal one: arm64-v8a for most phones, armeabi-v7a for budget
+    // phones that run a 32-bit Android on a 64-bit chip (e.g. Redmi 9A). x86/x86_64 copies are dropped.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
         }
     }
 
